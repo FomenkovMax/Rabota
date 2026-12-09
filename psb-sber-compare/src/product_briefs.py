@@ -2,6 +2,9 @@ from html import escape
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 import re
+import json
+from urllib.parse import urlsplit
+from .psb.parser import Product
 
 CATEGORIES = ("Вклады", "Кредитные карты", "Кредиты", "Ипотека", "Накопительные счета")
 PROFILES = {
@@ -20,6 +23,17 @@ def export(region, directory, stamp):
         records[p.bank, p.source_url, p.title] = (p, "Подтверждено для ЛНР", status.source)
     for p, scope in region["reference_rates"]:
         records.setdefault((p.bank, p.source_url, p.title), (p, scope, ""))
+    ledger = json.loads(Path(__file__).with_name("brief_tariffs_2026_12_09.json").read_text(encoding="utf-8"))
+    def identity(url):
+        parts = urlsplit(url)
+        return parts.netloc.lower().removeprefix("www."), parts.path.rstrip("/")
+    reviews = {identity(r["url"]): r for r in ledger}
+    present = {identity(p.source_url) for p, _, _ in records.values()}
+    for review in ledger:
+        if identity(review["url"]) not in present:
+            p = Product(bank=review["bank"], title=review["title"], category=review["category"],
+                        source_url=review["url"], collected_at="2026-12-09")
+            records[p.bank, p.source_url, p.title] = (p, review["scope"], review["geo"])
     options, cards = [], []
     for p, scope, geo in sorted(records.values(), key=lambda row: (row[0].category, row[0].bank, row[0].title)):
         if p.category not in CATEGORIES:
@@ -57,8 +71,15 @@ def export(region, directory, stamp):
         name = escape(f"{p.category} · {p.bank} · {p.title}")
         options.append(f'<option value="{idx}">{name}</option>')
         link = f' · <a href="{escape(geo)}">Подтверждение территории</a>' if geo else ""
+        review = reviews.get(identity(p.source_url))
+        reviewed_table = ""
+        if review:
+            reviewed_table = ("<h2>Проверка условий от 09.12.2026</h2><table>"
+                              + "".join(row(label, value) for label, value in review["terms"].items()) + "</table>")
+            if review["geo"]:
+                link = f' · <a href="{escape(review["geo"])}">{escape(review["scope"])}</a>'
         cards.append(f'<article id="p{idx}"' + (' hidden' if idx else '') + f'><h1>{name}</h1><p>{escape(scope)} · Дата данных {escape(p.collected_at[:10])}</p>'
-                     f'<table>{details}</table><h2>Зарплата и статус клиента</h2><table>{"".join(segments)}</table><details><summary>Все сохранённые условия</summary><table>{extra}</table></details>'
+                     f'{reviewed_table}<table>{details}</table><h2>Зарплата и статус клиента</h2><table>{"".join(segments)}</table><details><summary>Все сохранённые условия</summary><table>{extra}</table></details>'
                      f'<p><a href="{escape(p.source_url)}">Источник банка</a>{link}</p></article>')
     page = ('<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Карточки продуктов</title>'
             '<style>body{max-width:900px;margin:auto;padding:20px;font:16px/1.45 system-ui;color:#183d35}select{width:100%;padding:10px}table{border-collapse:collapse;width:100%}td,th{padding:7px;text-align:left;border-bottom:1px solid #ddd;overflow-wrap:anywhere}th{width:28%}summary,button{cursor:pointer}a{color:#006850}@media print{nav{display:none}body{padding:0}}</style>'
