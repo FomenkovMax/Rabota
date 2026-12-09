@@ -34,6 +34,27 @@ def export(region, directory, stamp):
             p = Product(bank=review["bank"], title=review["title"], category=review["category"],
                         source_url=review["url"], collected_at="2026-12-09")
             records[p.bank, p.source_url, p.title] = (p, review["scope"], review["geo"])
+    wanted = {p.source_url.rstrip("/") for p, _, _ in records.values() if p.category in CATEGORIES}
+    excerpts = {}
+    pages = directory.parent / "pages-all"
+    for path in pages.glob("*/*.txt"):
+        with path.open(encoding="utf-8", errors="replace") as stream:
+            url = stream.readline().removeprefix("URL: ").strip().rstrip("/")
+            if url not in wanted or url in excerpts:
+                continue
+            body = stream.read().partition("ТЕКСТ:")[2].replace("\xa0", " ")
+        lines = [line.strip() for line in body.splitlines() if line.strip()]
+        fragments = []
+        for index, line in enumerate(lines):
+            if len(line) > 800 or not any(re.search(pattern, line, re.I) for pattern in PROFILES.values()):
+                continue
+            passage = line
+            if index + 1 < len(lines) and re.fullmatch(r"[+−–\d., %]+%", lines[index+1]):
+                passage += " — " + lines[index+1]
+            if re.search(r"\d[\d,.]*\s*%", passage) and passage not in fragments:
+                fragments.append(passage)
+        if fragments:
+            excerpts[url] = fragments
     options, cards = [], []
     for p, scope, geo in sorted(records.values(), key=lambda row: (row[0].category, row[0].bank, row[0].title)):
         if p.category not in CATEGORIES:
@@ -78,6 +99,10 @@ def export(region, directory, stamp):
                               + "".join(row(label, value) for label, value in review["terms"].items()) + "</table>")
             if review["geo"]:
                 link = f' · <a href="{escape(review["geo"])}">{escape(review["scope"])}</a>'
+        passages = excerpts.get(p.source_url.rstrip("/"), [])
+        if passages:
+            reviewed_table += ("<details><summary>Фрагменты официальной страницы о ставках и клиентах</summary><ul>"
+                               + "".join(f"<li>{escape(text)}</li>" for text in passages) + "</ul></details>")
         cards.append(f'<article id="p{idx}"' + (' hidden' if idx else '') + f'><h1>{name}</h1><p>{escape(scope)} · Дата данных {escape(p.collected_at[:10])}</p>'
                      f'{reviewed_table}<table>{details}</table><h2>Зарплата и статус клиента</h2><table>{"".join(segments)}</table><details><summary>Все сохранённые условия</summary><table>{extra}</table></details>'
                      f'<p><a href="{escape(p.source_url)}">Источник банка</a>{link}</p></article>')
