@@ -115,7 +115,7 @@ EXPORT_FORMATS: list[tuple[str, str]] = [
 
 def main_menu() -> InlineKeyboardMarkup:
     entries = [
-        ("Обзор Луганска · HTML", "export:html"),
+        ("Подтверждённые акции ЛНР", "export:lnr_promos"),
         ("Сравнить Сбер с банком", "pairs"),
         ("По категориям", "cat:menu"),
         ("Скачать отчёты", "export:menu"),

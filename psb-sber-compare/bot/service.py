@@ -192,6 +192,10 @@ def export_files(fmt: str) -> list[Path]:
     if data is None:
         return []
 
+    if fmt == "lnr_promos":
+        from src.lnr_promos import export
+        return [export(data["regional_offers"]["lnr"], config.path("export", "dir", default="data/export"))]
+
     formats = ALL if fmt == "all" else [fmt]
     return build_exports(config, data, formats)
 
