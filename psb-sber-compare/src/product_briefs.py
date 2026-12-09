@@ -30,6 +30,22 @@ def export(region, directory, stamp):
         lines = [p.title] + [f"{k}: {v}" for k,v in terms] + [str(p.rate_conditions or "")]
         rates = p.rate_raw or dict(terms).get("Показатель предложения")
         details = row("Годовая ставка по тарифу", rates) + row("ПСК", p.apr_raw) + row("Сумма", p.amount_raw) + row("Срок", p.term_raw)
+        if p.rate_min is not None and p.rate_max is not None and p.rate_min < p.rate_max:
+            details += row("Диапазон по карточке банка", f"{p.rate_min:g}–{p.rate_max:g}% годовых")
+        segments = []
+        sentences = [sentence.strip() for line in lines for sentence in re.split(r"\n|(?<=[.!?])\s+", line)]
+        for salary in ("Зарплатный клиент", "Клиент без зарплаты в банке"):
+            for tenure in ("Новый клиент", "Действующий клиент"):
+                matching = []
+                for sentence in sentences:
+                    if not re.search(PROFILES[salary], sentence, re.I) or not re.search(PROFILES[tenure], sentence, re.I):
+                        continue
+                    if salary == "Зарплатный клиент" and re.search(PROFILES["Клиент без зарплаты в банке"], sentence, re.I):
+                        continue
+                    if re.search(r"\d[\d,.]*\s*%", sentence):
+                        matching.append(sentence)
+                segments.append(row(f"{salary} · {tenure.lower()}", " ".join(dict.fromkeys(matching))
+                                    or "Отдельный диапазон для этого сочетания не подтверждён"))
         if p.rate_conditions:
             details += row("Условия ставки", p.rate_conditions)
         for label, pattern in PROFILES.items():
@@ -42,7 +58,7 @@ def export(region, directory, stamp):
         options.append(f'<option value="{idx}">{name}</option>')
         link = f' · <a href="{escape(geo)}">Подтверждение территории</a>' if geo else ""
         cards.append(f'<article id="p{idx}"' + (' hidden' if idx else '') + f'><h1>{name}</h1><p>{escape(scope)} · Дата данных {escape(p.collected_at[:10])}</p>'
-                     f'<table>{details}</table><details><summary>Все сохранённые условия</summary><table>{extra}</table></details>'
+                     f'<table>{details}</table><h2>Зарплата и статус клиента</h2><table>{"".join(segments)}</table><details><summary>Все сохранённые условия</summary><table>{extra}</table></details>'
                      f'<p><a href="{escape(p.source_url)}">Источник банка</a>{link}</p></article>')
     page = ('<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Карточки продуктов</title>'
             '<style>body{max-width:900px;margin:auto;padding:20px;font:16px/1.45 system-ui;color:#183d35}select{width:100%;padding:10px}table{border-collapse:collapse;width:100%}td,th{padding:7px;text-align:left;border-bottom:1px solid #ddd;overflow-wrap:anywhere}th{width:28%}summary,button{cursor:pointer}a{color:#006850}@media print{nav{display:none}body{padding:0}}</style>'
