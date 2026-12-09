@@ -97,8 +97,14 @@ def export(region, directory, stamp):
         if review:
             reviewed_table = ("<h2>Проверка условий от 09.12.2026</h2><table>"
                               + "".join(row(label, value) for label, value in review["terms"].items()) + "</table>")
+            if "segments" in review:
+                labels = [f"{salary} · {tenure.lower()}" for salary in ("Зарплатный клиент", "Клиент без зарплаты в банке")
+                          for tenure in ("Новый клиент", "Действующий клиент")]
+                segments = [row(label, value) for label, value in zip(labels, review["segments"])]
             if review["geo"]:
                 link = f' · <a href="{escape(review["geo"])}">{escape(review["scope"])}</a>'
+            for label, url in review.get("links", {}).items():
+                link += f' · <a href="{escape(url)}">{escape(label)}</a>'
         passages = excerpts.get(p.source_url.rstrip("/"), [])
         if passages:
             reviewed_table += ("<details><summary>Фрагменты официальной страницы о ставках и клиентах</summary><ul>"
