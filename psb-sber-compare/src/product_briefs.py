@@ -1,0 +1,57 @@
+from html import escape
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+import re
+
+CATEGORIES = ("Вклады", "Кредитные карты", "Кредиты", "Ипотека", "Накопительные счета")
+PROFILES = {
+    "Зарплатный клиент": r"зарплат|заработн",
+    "Клиент без зарплаты в банке": r"без зарплат|не зарплат|незарплат|не получа.{0,15}зарплат",
+    "Новый клиент": r"новых клиент|новым клиент|новый клиент|впервые|первом открытии",
+    "Действующий клиент": r"действующи.{0,3} клиент|повторн|действовавш",
+    "Пенсионер": r"пенси",
+    "Военнослужащий": r"военн|военнослуж|силов",
+}
+
+
+def export(region, directory, stamp):
+    records = {}
+    for p, status in region["products"]:
+        records[p.bank, p.source_url, p.title] = (p, "Подтверждено для ЛНР", status.source)
+    for p, scope in region["reference_rates"]:
+        records.setdefault((p.bank, p.source_url, p.title), (p, scope, ""))
+    options, cards = [], []
+    for p, scope, geo in sorted(records.values(), key=lambda row: (row[0].category, row[0].bank, row[0].title)):
+        if p.category not in CATEGORIES:
+            continue
+        def row(label, value):
+            return f'<tr><th>{escape(label)}</th><td>{escape(str(value or "В источнике не выделено"))}</td></tr>'
+        terms = [(str(k), str(v)) for k,v in (p.terms or {}).items() if v]
+        lines = [p.title] + [f"{k}: {v}" for k,v in terms] + [str(p.rate_conditions or "")]
+        rates = p.rate_raw or dict(terms).get("Показатель предложения")
+        details = row("Годовая ставка по тарифу", rates) + row("ПСК", p.apr_raw) + row("Сумма", p.amount_raw) + row("Срок", p.term_raw)
+        if p.rate_conditions:
+            details += row("Условия ставки", p.rate_conditions)
+        for label, pattern in PROFILES.items():
+            fragments = [t.strip() for line in lines for t in re.split(r"\n|(?<=[.!?])\s+", line)
+                         if re.search(pattern,t,re.I)]
+            details += row(label, " ".join(dict.fromkeys(fragments)) or "Отдельные условия для этой группы не подтверждены")
+        extra = "".join(row(k,v) for k,v in terms)
+        idx = len(cards)
+        name = escape(f"{p.category} · {p.bank} · {p.title}")
+        options.append(f'<option value="{idx}">{name}</option>')
+        link = f' · <a href="{escape(geo)}">Подтверждение территории</a>' if geo else ""
+        cards.append(f'<article id="p{idx}"' + (' hidden' if idx else '') + f'><h1>{name}</h1><p>{escape(scope)} · Дата данных {escape(p.collected_at[:10])}</p>'
+                     f'<table>{details}</table><details><summary>Все сохранённые условия</summary><table>{extra}</table></details>'
+                     f'<p><a href="{escape(p.source_url)}">Источник банка</a>{link}</p></article>')
+    page = ('<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Карточки продуктов</title>'
+            '<style>body{max-width:900px;margin:auto;padding:20px;font:16px/1.45 system-ui;color:#183d35}select{width:100%;padding:10px}table{border-collapse:collapse;width:100%}td,th{padding:7px;text-align:left;border-bottom:1px solid #ddd;overflow-wrap:anywhere}th{width:28%}summary,button{cursor:pointer}a{color:#006850}@media print{nav{display:none}body{padding:0}}</style>'
+            '<nav><label>Продукт<select onchange="document.querySelectorAll(\'article\').forEach((a,i)=>a.hidden=i!=this.value)">' + ''.join(options) +
+            '</select></label><p>Общий диапазон относится к тарифу. Индивидуальные условия приведены при наличии в источнике. Федеральная ставка помечена отдельно.</p><button onclick="print()">Печать выбранной карточки</button></nav>' +
+            ''.join(cards) + ('<p>В этом сборе нет карточек.</p>' if not cards else '') + '</html>')
+    directory.mkdir(parents=True,exist_ok=True)
+    path=directory / f"Карточки_продуктов_{stamp}.html"
+    with NamedTemporaryFile(mode="w",encoding="utf-8",dir=directory,delete=False) as f:
+        f.write(page)
+    Path(f.name).replace(path)
+    return path

@@ -192,6 +192,12 @@ def export_files(fmt: str) -> list[Path]:
     if data is None:
         return []
 
+    if fmt == "product_briefs":
+        from datetime import datetime
+        from src.current_offers import MOSCOW
+        from src.product_briefs import export
+        return [export(data["regional_offers"]["lnr"], config.path("export", "dir", default="data/export"),
+                       datetime.now(MOSCOW).date())]
     if fmt == "lnr_promos":
         from src.lnr_promos import export
         return [export(data["regional_offers"]["lnr"], config.path("export", "dir", default="data/export"))]

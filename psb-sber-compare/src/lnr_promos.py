@@ -2,7 +2,7 @@ from html import escape
 from datetime import datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from zoneinfo import ZoneInfo
+from .current_offers import MOSCOW
 
 # Региональная публикация должна прямо называть акцию и территорию участия.
 EVIDENCE = {
@@ -24,7 +24,7 @@ def export(region, directory):
             group, geography = evidence
             groups.setdefault(group, []).append((promo, geography))
             represented.add(promo.bank)
-    now = datetime.now(ZoneInfo("Europe/Moscow"))
+    now = datetime.now(MOSCOW)
     parts = ['<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Акции в ЛНР</title>'
              '<style>body{max-width:980px;margin:auto;padding:28px;font:17px/1.5 system-ui;color:#203530;background:#f5f7f5}article{background:white;border-left:4px solid #197052;padding:16px;margin:12px 0}a{color:#00634c}h3{margin:0}small{color:#475951}</style>'
              f'<h1>Подтверждённые акции в ЛНР</h1><p>Отчёт на {now:%d.%m.%Y %H:%M} МСК. Включены предложения с открытым сроком участия и прямым подтверждением территории.</p>']
