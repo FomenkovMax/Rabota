@@ -1,22 +1,11 @@
 from html import escape
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-import re
 import json
 from urllib.parse import urlsplit
 from .psb.parser import Product
 
 CATEGORIES = ("Вклады", "Кредитные карты", "Кредиты", "Ипотека", "Накопительные счета")
-PROFILES = {
-    "Зарплатный клиент": r"зарплат|заработн",
-    "Клиент без зарплаты в банке": r"без зарплат|не зарплат|незарплат|не получа.{0,15}зарплат",
-    "Новый клиент": r"новых клиент|новым клиент|новый клиент|впервые|первом открытии",
-    "Действующий клиент": r"действующи.{0,3} клиент|повторн|действовавш",
-    "Пенсионер": r"пенси",
-    "Военнослужащий": r"военн|военнослуж|силов",
-}
-
-
 def export(region, directory, stamp):
     records = {}
     for p, status in region["products"]:
@@ -34,27 +23,8 @@ def export(region, directory, stamp):
             p = Product(bank=review["bank"], title=review["title"], category=review["category"],
                         source_url=review["url"], collected_at="2026-12-09")
             records[p.bank, p.source_url, p.title] = (p, review["scope"], review["geo"])
-    wanted = {p.source_url.rstrip("/") for p, _, _ in records.values() if p.category in CATEGORIES}
-    excerpts = {}
-    pages = directory.parent / "pages-all"
-    for path in pages.glob("*/*.txt"):
-        with path.open(encoding="utf-8", errors="replace") as stream:
-            url = stream.readline().removeprefix("URL: ").strip().rstrip("/")
-            if url not in wanted or url in excerpts:
-                continue
-            body = stream.read().partition("ТЕКСТ:")[2].replace("\xa0", " ")
-        lines = [line.strip() for line in body.splitlines() if line.strip()]
-        fragments = []
-        for index, line in enumerate(lines):
-            if len(line) > 800 or not any(re.search(pattern, line, re.I) for pattern in PROFILES.values()):
-                continue
-            passage = line
-            if index + 1 < len(lines) and re.fullmatch(r"[+−–\d., %]+%", lines[index+1]):
-                passage += " — " + lines[index+1]
-            if re.search(r"\d[\d,.]*\s*%", passage) and passage not in fragments:
-                fragments.append(passage)
-        if fragments:
-            excerpts[url] = fragments
+    profile_terms = json.loads(Path(__file__).with_name("brief_profile_terms_2026_12_09.json").read_text(encoding="utf-8"))
+    profile_terms = {identity(url): data for url, data in profile_terms.items()}
     options, cards = [], []
     for p, scope, geo in sorted(records.values(), key=lambda row: (row[0].category, row[0].bank, row[0].title)):
         if p.category not in CATEGORIES:
@@ -62,31 +32,13 @@ def export(region, directory, stamp):
         def row(label, value):
             return f'<tr><th>{escape(label)}</th><td>{escape(str(value or "В источнике не выделено"))}</td></tr>'
         terms = [(str(k), str(v)) for k,v in (p.terms or {}).items() if v]
-        lines = [p.title] + [f"{k}: {v}" for k,v in terms] + [str(p.rate_conditions or "")]
         rates = p.rate_raw or dict(terms).get("Показатель предложения")
         details = row("Годовая ставка по тарифу", rates) + row("ПСК", p.apr_raw) + row("Сумма", p.amount_raw) + row("Срок", p.term_raw)
         if p.rate_min is not None and p.rate_max is not None and p.rate_min < p.rate_max:
             details += row("Диапазон по карточке банка", f"{p.rate_min:g}–{p.rate_max:g}% годовых")
         segments = []
-        sentences = [sentence.strip() for line in lines for sentence in re.split(r"\n|(?<=[.!?])\s+", line)]
-        for salary in ("Зарплатный клиент", "Клиент без зарплаты в банке"):
-            for tenure in ("Новый клиент", "Действующий клиент"):
-                matching = []
-                for sentence in sentences:
-                    if not re.search(PROFILES[salary], sentence, re.I) or not re.search(PROFILES[tenure], sentence, re.I):
-                        continue
-                    if salary == "Зарплатный клиент" and re.search(PROFILES["Клиент без зарплаты в банке"], sentence, re.I):
-                        continue
-                    if re.search(r"\d[\d,.]*\s*%", sentence):
-                        matching.append(sentence)
-                segments.append(row(f"{salary} · {tenure.lower()}", " ".join(dict.fromkeys(matching))
-                                    or "Отдельный диапазон для этого сочетания не подтверждён"))
         if p.rate_conditions:
             details += row("Условия ставки", p.rate_conditions)
-        for label, pattern in PROFILES.items():
-            fragments = [t.strip() for line in lines for t in re.split(r"\n|(?<=[.!?])\s+", line)
-                         if re.search(pattern,t,re.I)]
-            details += row(label, " ".join(dict.fromkeys(fragments)) or "Отдельные условия для этой группы не подтверждены")
         extra = "".join(row(k,v) for k,v in terms)
         idx = len(cards)
         name = escape(f"{p.category} · {p.bank} · {p.title}")
@@ -95,6 +47,7 @@ def export(region, directory, stamp):
         review = reviews.get(identity(p.source_url))
         reviewed_table = ""
         if review:
+            scope = review["scope"]
             reviewed_table = ("<h2>Проверка условий от 09.12.2026</h2><table>"
                               + "".join(row(label, value) for label, value in review["terms"].items()) + "</table>")
             if "segments" in review:
@@ -105,12 +58,22 @@ def export(region, directory, stamp):
                 link = f' · <a href="{escape(review["geo"])}">{escape(review["scope"])}</a>'
             for label, url in review.get("links", {}).items():
                 link += f' · <a href="{escape(url)}">{escape(label)}</a>'
-        passages = excerpts.get(p.source_url.rstrip("/"), [])
-        if passages:
-            reviewed_table += ("<details><summary>Фрагменты официальной страницы о ставках и клиентах</summary><ul>"
-                               + "".join(f"<li>{escape(text)}</li>" for text in passages) + "</ul></details>")
+        audit = profile_terms.get(identity(p.source_url))
+        if audit:
+            reviewed_table += ('<h2>Сверка условий · декабрь 2026</h2><table>'
+                               + ''.join(row(k, v) for k, v in audit.items()) + '</table>'
+                               + f'<p><a href="{escape(p.source_url)}">Условия на странице банка</a></p>')
+        if audit and "Луганск" in audit:
+            scope = "Город Луганск указан в заявке на продукт"
+        if audit or review:
+            details_table = f"<details><summary>Исходные поля автоматического сбора</summary><table>{details}</table></details>"
+        else:
+            details_table = f"<h2>Исходные поля автоматического сбора</h2><table>{details}</table>"
+        if not segments:
+            segments.append(row("Зарплата, стаж клиента, пенсия и военная служба",
+                                "Выше приведены условия, которые удалось привязать к продукту. Полная сетка ставок по сочетаниям профилей не подтверждена."))
         cards.append(f'<article id="p{idx}"' + (' hidden' if idx else '') + f'><h1>{name}</h1><p>{escape(scope)} · Дата данных {escape(p.collected_at[:10])}</p>'
-                     f'{reviewed_table}<table>{details}</table><h2>Зарплата и статус клиента</h2><table>{"".join(segments)}</table><details><summary>Все сохранённые условия</summary><table>{extra}</table></details>'
+                     f'{reviewed_table}{details_table}<h2>Зарплата и статус клиента</h2><table>{"".join(segments)}</table><details><summary>Все сохранённые условия</summary><table>{extra}</table></details>'
                      f'<p><a href="{escape(p.source_url)}">Источник банка</a>{link}</p></article>')
     page = ('<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Карточки продуктов</title>'
             '<style>body{max-width:900px;margin:auto;padding:20px;font:16px/1.45 system-ui;color:#183d35}select{width:100%;padding:10px}table{border-collapse:collapse;width:100%}td,th{padding:7px;text-align:left;border-bottom:1px solid #ddd;overflow-wrap:anywhere}th{width:28%}summary,button{cursor:pointer}a{color:#006850}@media print{nav{display:none}body{padding:0}}</style>'
